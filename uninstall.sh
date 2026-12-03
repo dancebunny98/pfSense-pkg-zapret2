@@ -33,19 +33,23 @@ section() { printf '\n=== %s ===\n' "$*"; }
 # ---- Stop service ----
 section "Stopping zapret2 service"
 
-if [ -f /var/run/zapret2.pid ]; then
-    PID=$(cat /var/run/zapret2.pid)
-    if kill -0 "$PID" 2>/dev/null; then
-        kill "$PID" 2>/dev/null && info "Stopped dvtws2 (pid $PID)" || warn "Could not stop pid $PID"
-    fi
-    rm -f /var/run/zapret2.pid
+if [ -f /usr/local/etc/rc.d/zapret2 ] && [ -f /usr/local/pkg/zapret2/includes/zapret2.inc ]; then
+    service zapret2 onestop || warn "Could not stop zapret2 cleanly"
 else
-    info "Service not running"
+    info "Service files not present"
 fi
 
-# Remove IPFW divert rule if present
-if ipfw list 2>/dev/null | grep -q "divert"; then
-    ipfw delete 100 2>/dev/null && info "IPFW divert rule removed" || warn "Could not remove IPFW rule 100"
+# Remove exactly the rules installed by this package.
+if [ -f /var/run/zapret2.ipfw-rules ]; then
+    while read -r rule; do
+        case "$rule" in
+            ''|*[!0-9]*) continue ;;
+        esac
+        ipfw delete "$rule" 2>/dev/null || true
+    done < /var/run/zapret2.ipfw-rules
+    rm -f /var/run/zapret2.ipfw-rules
+else
+    for rule in 100 101 102; do ipfw delete "$rule" 2>/dev/null || true; done
 fi
 
 # Disable on boot
@@ -59,6 +63,7 @@ fi
 section "Removing plugin files"
 
 rm -f /usr/local/www/zapret2/zapret2.php
+rm -f /usr/local/www/zapret2/zapret2_test_runner.php
 rmdir /usr/local/www/zapret2 2>/dev/null && true
 
 rm -f /usr/local/pkg/zapret2/includes/zapret2.inc
@@ -69,6 +74,8 @@ rm -f /usr/local/etc/rc.d/zapret2
 
 rm -f /usr/local/share/zapret2/healthcheck.sh
 rm -f /usr/local/share/zapret2/configtest.sh
+rm -f /usr/local/share/zapret2/convert.php
+rm -f /usr/local/share/zapret2/update-flowseal.sh
 rmdir /usr/local/share/zapret2 2>/dev/null && true
 
 rm -f /var/log/zapret2.log
@@ -113,6 +120,7 @@ if [ "$REMOVE_BACKEND" -eq 1 ]; then
     rm -f /usr/local/etc/zapret2/zapret-lib.lua
     rm -f /usr/local/etc/zapret2/zapret-antidpi.lua
     rm -f /usr/local/etc/zapret2/profiles.conf
+    rm -rf /usr/local/etc/zapret2/flowseal
     rmdir /usr/local/etc/zapret2 2>/dev/null && true
     info "Backend (dvtws2 + Lua files) removed"
 else

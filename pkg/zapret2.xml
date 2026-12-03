@@ -13,7 +13,7 @@
   </copyright>
 
   <name>zapret2</name>
-  <version>1.0.0</version>
+  <version>1.1.0</version>
   <title>Zapret2 DPI Bypass</title>
   <category>Services</category>
   <license>BSD 2-Clause</license>
@@ -21,10 +21,8 @@
   <description>
     GUI management package for zapret2 — a DPI bypass tool for circumventing
     deep packet inspection on FreeBSD/pfSense. Provides profile-based configuration,
-    service management, and a health check utility.
-
-    NOTE: This is an MVP/experimental release. The zapret2 backend (nfqws/tpws)
-    must be installed separately before using this package. See INSTALL.md.
+    service management, health checks, and automatic conversion of Flowseal BAT presets.
+    The installer supplies the FreeBSD dvtws2 backend. See INSTALL.md.
   </description>
 
   <!--
@@ -50,7 +48,7 @@
   <service>
     <name>zapret2</name>
     <rcfile>zapret2</rcfile>
-    <executable>nfqws</executable>
+    <executable>dvtws2</executable>
     <description>Zapret2 DPI Bypass Service</description>
   </service>
 
@@ -93,7 +91,11 @@
     <![CDATA[
     // Basic validation: profile must be a known value
     $cfg = zapret2_get_config();
-    $valid_profiles = ['safe', 'default', 'aggressive', 'custom'];
+    $valid_profiles = ['safe', 'default', 'multidisorder', 'fake_disorder', 'wssize',
+        'fake_aggressive', 'syndata', 'wssize_disorder', 'tls_clone', 'custom'];
+    foreach (array_keys(zapret2_flowseal_profiles()) as $name) {
+        $valid_profiles[] = 'flowseal:' . $name;
+    }
     if (!in_array($cfg['profile'] ?? 'default', $valid_profiles, true)) {
         $input_errors[] = 'Invalid Zapret2 profile.';
     }

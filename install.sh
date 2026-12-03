@@ -91,7 +91,7 @@ if [ -z "$SKIP_BACKEND" ]; then
     info "Extracted to: $SRCDIR"
 
     # Find dvtws2 binary anywhere under binaries/freebsd*/
-    DVTWS2_BIN=$(find "$SRCDIR/binaries" -name "dvtws2" -type f 2>/dev/null | head -1)
+    DVTWS2_BIN=$(find "$SRCDIR/binaries" -type f -name 'dvtws2' -path '*freebsd*' 2>/dev/null | head -1)
     if [ -z "$DVTWS2_BIN" ]; then
         warn "Contents of binaries/:"
         ls "$SRCDIR/binaries/" 2>/dev/null || true
@@ -122,6 +122,8 @@ install -d /usr/local/share/zapret2
 
 install -m 0644 "$PLUGIN_DIR/files/usr/local/www/zapret2/zapret2.php" \
     /usr/local/www/zapret2/zapret2.php
+install -m 0644 "$PLUGIN_DIR/files/usr/local/www/zapret2/zapret2_test_runner.php" \
+    /usr/local/www/zapret2/zapret2_test_runner.php
 
 install -m 0644 "$PLUGIN_DIR/files/usr/local/pkg/zapret2/includes/zapret2.inc" \
     /usr/local/pkg/zapret2/includes/zapret2.inc
@@ -137,6 +139,15 @@ install -m 0555 "$PLUGIN_DIR/scripts/healthcheck.sh" \
 
 install -m 0555 "$PLUGIN_DIR/scripts/configtest.sh" \
     /usr/local/share/zapret2/configtest.sh
+install -m 0644 "$PLUGIN_DIR/scripts/convert.php" \
+    /usr/local/share/zapret2/convert.php
+install -m 0555 "$PLUGIN_DIR/scripts/update-flowseal.sh" \
+    /usr/local/share/zapret2/update-flowseal.sh
+
+if [ ! -s /usr/local/etc/zapret2/flowseal/profiles.json ] || [ "$FORCE" -eq 1 ]; then
+    section "Downloading Flowseal presets and lists"
+    sh /usr/local/share/zapret2/update-flowseal.sh || die "Flowseal update failed"
+fi
 
 # Create log file
 touch /var/log/zapret2.log

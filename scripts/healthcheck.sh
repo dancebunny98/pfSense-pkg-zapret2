@@ -88,23 +88,27 @@ kldstat -n ipdivert >/dev/null 2>&1; check "ipdivert module loaded" $?
 log ""
 log "-- IPFW rules --"
 
-# Rule 100 is the first and only required rule
+# Flowseal presets use a dedicated rule range; built-in profiles use rule 100.
+MAIN_RULE=100
+if [ -s /var/run/zapret2.ipfw-rules ]; then
+    MAIN_RULE=$(sed -n '1p' /var/run/zapret2.ipfw-rules)
+fi
 
 # Rule 100 — main TCP divert (always required when service is running)
-if [ -n "$dvtws2_pids" ] && ipfw_has_rule 100; then
-    check "IPFW rule 100 (TCP 80/443 divert) active" 0
-elif [ -z "$dvtws2_pids" ] && ipfw_has_rule 100; then
-    check "IPFW rule 100 present but dvtws2 is NOT running — traffic is blackholed!" 1
-    log "  Fix: service zapret2 restart  OR  ipfw delete 100"
-elif [ -n "$dvtws2_pids" ] && ! ipfw_has_rule 100; then
-    check "IPFW rule 100 (TCP 80/443 divert) active" 1
+if [ -n "$dvtws2_pids" ] && ipfw_has_rule "$MAIN_RULE"; then
+    check "IPFW rule ${MAIN_RULE} (divert) active" 0
+elif [ -z "$dvtws2_pids" ] && ipfw_has_rule "$MAIN_RULE"; then
+    check "IPFW rule ${MAIN_RULE} present but dvtws2 is NOT running" 1
+    log "  Fix: service zapret2 restart"
+elif [ -n "$dvtws2_pids" ] && ! ipfw_has_rule "$MAIN_RULE"; then
+    check "IPFW rule ${MAIN_RULE} (divert) active" 1
     log "  Hint: run 'ipfw list' to see current rules"
 else
     log "  [INFO] IPFW rule 100 not active (service stopped)"
 fi
 
-# Rule 101 — UDP 443 divert (QUIC — YouTube HTTP/3 or Discord)
-if ipfw_has_rule 101; then
+# Rule 101 and 102 belong to the built-in profiles only.
+if [ "$MAIN_RULE" = 100 ] && ipfw_has_rule 101; then
     rule101_detail=$(ipfw list 2>/dev/null | grep -E "^0*101[[:space:]]")
     log "  [INFO] IPFW rule 101 (UDP 443 QUIC) active: ${rule101_detail}"
 else
@@ -112,7 +116,7 @@ else
 fi
 
 # Rule 102 — UDP 50000-65535 divert (Discord voice/video)
-if ipfw_has_rule 102; then
+if [ "$MAIN_RULE" = 100 ] && ipfw_has_rule 102; then
     log "  [INFO] IPFW rule 102 (UDP 50000-65535 Discord voice/video) active"
 else
     log "  [INFO] IPFW rule 102 (UDP 50000-65535 Discord voice/video) not active"

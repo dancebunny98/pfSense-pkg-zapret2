@@ -41,7 +41,7 @@ uninstall:
 update:
 	@if [ -z "$(HOST)" ]; then echo "Usage: make update HOST=root@<ip>"; exit 1; fi
 	@echo "=== Updating plugin files on $(HOST) ==="
-	@STAGE=$$(mktemp -d /tmp/zapret2-update.XXXXXX); \
+	@set -e; STAGE=$$(mktemp -d /tmp/zapret2-update.XXXXXX); \
 	mkdir -p \
 		"$$STAGE/usr/local/www/zapret2" \
 		"$$STAGE/usr/local/pkg/zapret2/includes" \
@@ -55,6 +55,8 @@ update:
 	cp files/usr/local/etc/zapret2/profiles.conf         "$$STAGE/usr/local/etc/zapret2/profiles.conf"; \
 	cp scripts/healthcheck.sh                            "$$STAGE/usr/local/share/zapret2/healthcheck.sh"; \
 	cp scripts/configtest.sh                             "$$STAGE/usr/local/share/zapret2/configtest.sh"; \
+	cp scripts/convert.php                                "$$STAGE/usr/local/share/zapret2/convert.php"; \
+	cp scripts/update-flowseal.sh                         "$$STAGE/usr/local/share/zapret2/update-flowseal.sh"; \
 	tar -cf - -C "$$STAGE" usr 2>/dev/null \
 	| ssh $(SSH_OPTS) $(HOST) 'tar -xf - -C / && \
 		chmod 555  /usr/local/etc/rc.d/zapret2 && \
@@ -63,7 +65,10 @@ update:
 		           /usr/local/pkg/zapret2/includes/zapret2.inc \
 		           /usr/local/etc/zapret2/profiles.conf && \
 		chmod 755  /usr/local/share/zapret2/healthcheck.sh \
-		           /usr/local/share/zapret2/configtest.sh && \
+		           /usr/local/share/zapret2/configtest.sh \
+		           /usr/local/share/zapret2/update-flowseal.sh && \
+		sh /usr/local/share/zapret2/update-flowseal.sh && \
+		if [ -s /var/run/zapret2.pid ]; then service zapret2 onerestart; fi && \
 		echo Done.'; \
 	rm -rf "$$STAGE"
 
@@ -71,11 +76,13 @@ check:
 	@echo "=== PHP lint ==="
 	php -l files/usr/local/www/zapret2/zapret2.php
 	php -l files/usr/local/pkg/zapret2/includes/zapret2.inc
+	php -l scripts/convert.php
 	@echo "=== Shell lint ==="
 	sh -n files/usr/local/etc/rc.d/zapret2
 	sh -n scripts/healthcheck.sh
 	sh -n scripts/configtest.sh
 	sh -n install.sh
+	sh -n scripts/update-flowseal.sh
 	sh -n uninstall.sh
 	@echo "=== XML ==="
 	xmllint --noout pkg/zapret2.xml 2>/dev/null && echo "zapret2.xml OK" || true

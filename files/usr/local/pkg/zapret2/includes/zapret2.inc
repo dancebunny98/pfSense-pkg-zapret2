@@ -22,6 +22,134 @@ define('ZAPRET2_DIVERT_PORT',    990);
 define('ZAPRET2_TAG',            'pfSense-pkg-zapret2');
 define('ZAPRET2_DISCORD_HOSTLIST', '/usr/local/etc/zapret2/discord-hostlist.txt');
 define('ZAPRET2_YOUTUBE_HOSTLIST', '/usr/local/etc/zapret2/youtube-hostlist.txt');
+if (!defined('ZAPRET2_FLOWSEAL_DIR')) {
+    define('ZAPRET2_FLOWSEAL_DIR', '/usr/local/etc/zapret2/flowseal');
+}
+
+function zapret2_flowseal_profiles(): array
+{
+    $data = json_decode(@file_get_contents(ZAPRET2_FLOWSEAL_DIR . '/profiles.json') ?: '', true);
+    return is_array($data['profiles'] ?? null) ? $data['profiles'] : [];
+}
+
+function zapret2_flowseal_fakes(): array
+{
+    $files = glob(ZAPRET2_FLOWSEAL_DIR . '/bin/*.bin') ?: [];
+    $names = [];
+    foreach ($files as $file) {
+        $name = basename($file);
+        if (strpos($name, 'ACTIVE_') !== 0) $names[$name] = $name;
+    }
+    return $names;
+}
+
+function zapret2_apply_fakes(array $cfg): void
+{
+    $available = zapret2_flowseal_fakes();
+    foreach (['discord_fake' => 'ACTIVE_DISCORD_UDP.bin', 'game_fake' => 'ACTIVE_GAME_UDP.bin'] as $key => $target) {
+        $name = $cfg[$key] ?? '';
+        if ($name !== '' && isset($available[$name])) {
+            if (!copy(ZAPRET2_FLOWSEAL_DIR . '/bin/' . $name, ZAPRET2_FLOWSEAL_DIR . '/bin/' . $target)) {
+                throw new RuntimeException('Cannot replace active fake: ' . $target);
+            }
+        }
+    }
+}
+
+function zapret2_valid_ports(string $value): bool
+{
+    foreach (explode(',', $value) as $item) {
+        if (!preg_match('/^([1-9][0-9]{0,4})(?:-([1-9][0-9]{0,4}))?$/', $item, $m)) return false;
+        if ((int)$m[1] > 65535 || (isset($m[2]) && ((int)$m[2] > 65535 || (int)$m[2] < (int)$m[1]))) return false;
+    }
+    return true;
+}
+
+function zapret2_flowseal_ports(array $profile, array $cfg, string $protocol): string
+{
+    $game = $cfg['game_filter'] ?? 'disabled';
+    $default = $protocol === 'tcp' ? '1024-65535' : '1024-65535';
+    $range = (string)($cfg['game_' . $protocol . '_ports'] ?? $default);
+    if (!zapret2_valid_ports($range)) $range = $default;
+    $active = $game === 'all' || $game === $protocol;
+    $raw = str_replace('%GameFilter' . strtoupper($protocol) . '%', $active ? $range : '', $profile[$protocol]);
+    $raw = trim($raw, ',');
+    if (!zapret2_valid_ports($raw)) throw new RuntimeException('Invalid converted port list');
+    return $raw;
+}
+
+function zapret2_flowseal_ws_args(string $mode): array
+{
+    if ($mode === 'disabled') return [];
+    $modes = [
+        'ws-fake' => ['--blob=gz:0x00000000', '--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5', '--lua-desync=multidisorder:pos=1,midsld:ip_id=zero'],
+        'ws-disorder' => ['--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero'],
+        'ws-disorder2' => ['--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero'],
+    ];
+    if (!isset($modes[$mode])) throw new RuntimeException('Invalid YouTube WS mode');
+    $actions = $modes[$mode];
+    return array_merge([
+        '--name=GooglevideoWS', '--filter-tcp=443', '--hostlist-domains=googlevideo.com',
+        '--payload=all', '--in-range=-s1', '--lua-desync=wssize_first_retry',
+        '--lua-desync=wssize_compensate', '--in-range=x', '--lua-desync=wssize:wsize=1:scale=1',
+        '--payload=tls_client_hello',
+    ], $actions, ['--new']);
+}
+
+function zapret2_flowseal_args(string $name, array $cfg): array
+{
+    $profiles = zapret2_flowseal_profiles();
+    if (!isset($profiles[$name])) throw new RuntimeException('Flowseal strategy is unavailable: ' . $name);
+    $raw = $profiles[$name]['args'];
+    $result = [];
+    $extraInit = [];
+    $segment = [];
+    $ipsetMode = $cfg['ipset_filter'] ?? 'loaded';
+    $game = $cfg['game_filter'] ?? 'disabled';
+    $ws = $cfg['youtube_ws'] ?? 'ws-disorder';
+    $append = static function (array $segment) use (&$result, $ipsetMode, $game): void {
+        $joined = implode(' ', $segment);
+        if (strpos($joined, '--name=GameFilter ') !== false || strpos($joined, '--name=GameFilter_') !== false || strpos($joined, '--name="GameFilter ') !== false) {
+            if ($game === 'disabled' || (strpos($joined, 'GameFilter TCP') !== false && !in_array($game, ['tcp', 'all'], true)) || (strpos($joined, 'GameFilter UDP') !== false && !in_array($game, ['udp', 'all'], true))) return;
+        }
+        if ($ipsetMode === 'none' && preg_grep('/^--ipset=/', $segment)) return;
+        foreach ($segment as $arg) {
+            if ($ipsetMode === 'any' && strncmp($arg, '--ipset=', 8) === 0) continue;
+            $result[] = $arg;
+        }
+    };
+    foreach ($raw as $arg) {
+        if (strncmp($arg, '--lua-init=', 11) === 0) {
+            if (strpos($arg, 'blobs.lua') === false && strpos($arg, 'zapret-lib.lua') === false && strpos($arg, 'zapret-antidpi.lua') === false) {
+                $extraInit[] = str_replace(['%LUA%', '"', '\\'], [ZAPRET2_FLOWSEAL_DIR . '/lua/', '', '/'], $arg);
+            }
+            continue;
+        }
+        if ($arg === '--new') {
+            $segment[] = $arg;
+            $append($segment);
+            $segment = [];
+            continue;
+        }
+        $arg = str_replace(['%LISTS%', '%LUA%', '%GameFilterTCP%', '%GameFilterUDP%'],
+            [ZAPRET2_FLOWSEAL_DIR . '/lists/', ZAPRET2_FLOWSEAL_DIR . '/lua/',
+             $game === 'all' || $game === 'tcp' ? ($cfg['game_tcp_ports'] ?? '1024-65535') : '12',
+             $game === 'all' || $game === 'udp' ? ($cfg['game_udp_ports'] ?? '1024-65535') : '12'], $arg);
+        $arg = str_replace('\\', '/', $arg);
+        $arg = str_replace('"', '', $arg);
+        if (preg_match('/%[A-Za-z]+%/', $arg)) throw new RuntimeException('Unknown BAT variable: ' . $arg);
+        $segment[] = $arg;
+    }
+    if ($segment) $append($segment);
+    // Insert WS before the first real traffic profile, after inherited templates.
+    $wsArgs = zapret2_flowseal_ws_args($ws);
+    if ($wsArgs) {
+        $at = array_search('--name=Domain Quic', $result, true);
+        if ($at === false) throw new RuntimeException('Domain Quic profile missing');
+        array_splice($result, $at, 0, $wsArgs);
+    }
+    return array_merge($extraInit, $result);
+}
 
 // ---------------------------------------------------------------------------
 // Config read/write
@@ -296,6 +424,25 @@ function zapret2_build_command(): string
 {
     $cfg     = zapret2_get_config();
     $profile = $cfg['profile'] ?? 'default';
+    if (strncmp($profile, 'flowseal:', 9) === 0) {
+        $name = substr($profile, 9);
+        $args = zapret2_flowseal_args($name, $cfg);
+        $parts = [escapeshellarg(ZAPRET2_DVTWS_BIN), '--daemon',
+            '--pidfile=' . escapeshellarg(ZAPRET2_PID_FILE),
+            '--port=' . zapret2_sanitize_port((int)($cfg['divert_port'] ?? ZAPRET2_DIVERT_PORT)),
+            '--chdir=' . escapeshellarg(ZAPRET2_FLOWSEAL_DIR),
+            '--ipcache-hostname=1',
+            '--lua-init=@' . escapeshellarg(ZAPRET2_FLOWSEAL_DIR . '/lua/blobs.lua'),
+            '--lua-init=@' . escapeshellarg(ZAPRET2_FLOWSEAL_DIR . '/lua/zapret-lib.lua'),
+            '--lua-init=@' . escapeshellarg(ZAPRET2_FLOWSEAL_DIR . '/lua/zapret-antidpi.lua')];
+        if (($cfg['youtube_ws'] ?? 'ws-disorder') !== 'disabled') {
+            $parts[] = '--lua-init=@' . escapeshellarg(ZAPRET2_FLOWSEAL_DIR . '/lua/wssize-compensate.lua');
+            $parts[] = '--lua-init=@' . escapeshellarg(ZAPRET2_FLOWSEAL_DIR . '/lua/wssize-retry.lua');
+        }
+        foreach ($args as $arg) $parts[] = escapeshellarg($arg);
+        if (($cfg['debug'] ?? '') === 'on') $parts[] = '--debug=1';
+        return implode(' ', $parts);
+    }
     $args    = zapret2_get_profile_args($profile, $cfg);
 
     $divertPort = zapret2_sanitize_port((int) ($cfg['divert_port'] ?? ZAPRET2_DIVERT_PORT));
@@ -307,7 +454,7 @@ function zapret2_build_command(): string
     $parts[] = '--pidfile=' . escapeshellarg(ZAPRET2_PID_FILE);
 
     // Divert socket port
-    $parts[] = '--port ' . $divertPort;
+    $parts[] = '--port=' . $divertPort;
 
     // Lua init files (required)
     $parts[] = '--lua-init=@' . escapeshellarg(ZAPRET2_LUA_DIR . '/zapret-lib.lua');
@@ -371,14 +518,41 @@ function zapret2_add_ipfw_rule(): void
 {
     $cfg           = zapret2_get_config();
     $divertPort    = zapret2_sanitize_port((int) ($cfg['divert_port'] ?? ZAPRET2_DIVERT_PORT));
+    // pfSense needs pf re-enabled after ipfw module loading.
+    mwexec('pfctl -d 2>/dev/null; pfctl -e 2>/dev/null; true');
+    $profileName = $cfg['profile'] ?? '';
+    if (strncmp($profileName, 'flowseal:', 9) === 0) {
+        $source = zapret2_flowseal_profiles()[substr($profileName, 9)] ?? null;
+        if (!$source) throw new RuntimeException('Flowseal strategy is unavailable');
+        $tcp = zapret2_flowseal_ports($source, $cfg, 'tcp');
+        $udp = zapret2_flowseal_ports($source, $cfg, 'udp');
+        zapret2_remove_ipfw_rule();
+        // Both directions are required for the YouTube window size retry profile.
+        $number = 12000;
+        $add = static function (string $rule) use (&$number, $divertPort): void {
+            file_put_contents('/var/run/zapret2.ipfw-rules', $number . "\n", FILE_APPEND);
+            if (mwexec('ipfw add ' . $number . ' divert ' . $divertPort . ' ' . $rule) !== 0) {
+                zapret2_remove_ipfw_rule();
+                throw new RuntimeException('IPFW rejected divert rule ' . $number);
+            }
+            $number++;
+        };
+        foreach (explode(',', $tcp) as $port) {
+            $add('tcp from any to any ' . $port . ' out not diverted');
+            if (($cfg['youtube_ws'] ?? 'ws-disorder') !== 'disabled' && $port === '443') {
+                $add('tcp from any 443 to any in not diverted');
+            }
+        }
+        foreach (explode(',', $udp) as $port) {
+            $add('udp from any to any ' . $port . ' out not diverted');
+        }
+        return;
+    }
     $aliasName     = trim($cfg['alias_name'] ?? '');
     $discordOn     = ($cfg['discord_enabled'] ?? '') === 'on';
     $discordUdpOn  = ($cfg['discord_udp_enabled'] ?? '') === 'on';
     $youtubeOn     = ($cfg['youtube_enabled'] ?? '') === 'on';
     $youtubeQuicOn = ($cfg['youtube_quic_enabled'] ?? '') === 'on';
-
-    // Re-enable pf after ipfw load (required for pfSense 2.6.0+)
-    mwexec('pfctl -d 2>/dev/null; pfctl -e 2>/dev/null; true');
 
     mwexec('ipfw delete 100 2>/dev/null; true');
     mwexec('ipfw delete 101 2>/dev/null; true');
@@ -415,9 +589,15 @@ function zapret2_add_ipfw_rule(): void
 
 function zapret2_remove_ipfw_rule(): void
 {
-    mwexec('ipfw delete 100 2>/dev/null; true');
-    mwexec('ipfw delete 101 2>/dev/null; true');
-    mwexec('ipfw delete 102 2>/dev/null; true');
+    $rules = @file('/var/run/zapret2.ipfw-rules', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+    if ($rules) {
+        foreach ($rules as $rule) {
+            if (ctype_digit($rule) && (int)$rule >= 12000 && (int)$rule < 13000) mwexec('ipfw delete ' . (int)$rule . ' 2>/dev/null; true');
+        }
+    } else {
+        foreach ([100, 101, 102] as $rule) mwexec('ipfw delete ' . $rule . ' 2>/dev/null; true');
+    }
+    @unlink('/var/run/zapret2.ipfw-rules');
     mwexec('ipfw table 1 flush 2>/dev/null; true');
 }
 
@@ -459,6 +639,15 @@ function zapret2_start(): bool
         return true;
     }
 
+    $cfg = zapret2_get_config();
+    if (strncmp($cfg['profile'] ?? '', 'flowseal:', 9) === 0) {
+        zapret2_apply_fakes($cfg);
+        // Validate the selected source and ports before touching IPFW.
+        zapret2_build_command();
+        $selected = zapret2_flowseal_profiles()[substr($cfg['profile'], 9)];
+        zapret2_flowseal_ports($selected, $cfg, 'tcp');
+        zapret2_flowseal_ports($selected, $cfg, 'udp');
+    }
     zapret2_log('loading kernel modules');
     zapret2_load_kernel_modules();
 
@@ -466,7 +655,14 @@ function zapret2_start(): bool
     zapret2_set_ipfw_sysctls();
 
     zapret2_log('adding IPFW divert rule');
-    zapret2_add_ipfw_rule();
+    try {
+        zapret2_add_ipfw_rule();
+    } catch (Throwable $error) {
+        zapret2_log('IPFW setup failed: ' . $error->getMessage());
+        zapret2_remove_ipfw_rule();
+        zapret2_reset_ipfw_sysctls();
+        return false;
+    }
 
     $cfg = zapret2_get_config();
     if (($cfg['discord_enabled'] ?? '') === 'on') {
@@ -482,7 +678,16 @@ function zapret2_start(): bool
     zapret2_log('starting dvtws2: ' . $cmd);
 
     $ret = mwexec($cmd . ' >> ' . escapeshellarg(ZAPRET2_LOG_FILE) . ' 2>&1');
-    return $ret === 0;
+    if ($ret === 0) {
+        for ($attempt = 0; $attempt < 10 && !zapret2_is_running(); $attempt++) usleep(100000);
+    }
+    if ($ret !== 0 || !zapret2_is_running()) {
+        zapret2_log('dvtws2 failed to start; removing divert rules');
+        zapret2_remove_ipfw_rule();
+        zapret2_reset_ipfw_sysctls();
+        return false;
+    }
+    return true;
 }
 
 function zapret2_stop(): bool
@@ -505,11 +710,6 @@ function zapret2_stop(): bool
         }
         @unlink(ZAPRET2_PID_FILE);
     }
-
-    // Kill any remaining dvtws2 processes not tracked by the PID file
-    mwexec('pkill -x dvtws2 2>/dev/null; true');
-    usleep(300000);
-    mwexec('pkill -9 -x dvtws2 2>/dev/null; true');
 
     zapret2_remove_ipfw_rule();
     zapret2_reset_ipfw_sysctls();
@@ -581,6 +781,7 @@ function zapret2_status_html(): string
     }
 
     $divertPort    = htmlspecialchars((string) $s['divert_port']);
+    $profileDisplay = htmlspecialchars((string) $s['profile']);
     $aliasDisplay  = $s['alias_name'] !== '' ? htmlspecialchars($s['alias_name']) : '<em>none</em>';
     $discordDisplay = $s['discord_enabled']
         ? ('TCP ' . ($s['discord_udp'] ? '+ UDP' : 'only'))
@@ -597,7 +798,7 @@ function zapret2_status_html(): string
       <dt>Status</dt>
       <dd>{$enabledBadge} {$runningBadge}</dd>
       <dt>Profile</dt>
-      <dd>{$s['profile']}</dd>
+      <dd>{$profileDisplay}</dd>
       <dt>Divert Port</dt>
       <dd>{$divertPort}</dd>
       <dt>Alias (include)</dt>
@@ -672,6 +873,14 @@ function zapret2_install(): void
         chmod(ZAPRET2_LOG_FILE, 0640);
     }
 
+    if (!is_file(ZAPRET2_FLOWSEAL_DIR . '/profiles.json') &&
+        is_file('/usr/local/share/zapret2/update-flowseal.sh')) {
+        $output = [];
+        $result = 0;
+        exec('/bin/sh /usr/local/share/zapret2/update-flowseal.sh 2>&1', $output, $result);
+        if ($result !== 0) zapret2_log('Flowseal initial update failed: ' . implode(' ', $output));
+    }
+
     // Make rc.d script executable
     $rcd = '/usr/local/etc/rc.d/zapret2';
     if (file_exists($rcd)) {
@@ -699,7 +908,7 @@ function zapret2_deinstall(): void
     zapret2_log('package deinstalled');
 }
 
-function zapret2_resync(): void
+function zapret2_resync(): bool
 {
     $cfg = zapret2_get_config();
     $enabled = ($cfg['enabled'] ?? '') === 'on';
@@ -707,12 +916,13 @@ function zapret2_resync(): void
     zapret2_set_rcconf($enabled);
 
     if ($enabled) {
-        zapret2_restart();
+        $success = zapret2_restart();
     } else {
-        zapret2_stop();
+        $success = zapret2_stop();
     }
 
     zapret2_log('resync: enabled=' . ($enabled ? 'yes' : 'no'));
+    return $success;
 }
 
 // ---------------------------------------------------------------------------

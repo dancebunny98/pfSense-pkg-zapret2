@@ -1,6 +1,6 @@
 # pfSense-pkg-zapret2
 
-**Status: MVP / Experimental**
+**Status: Experimental**
 
 A pfSense GUI plugin for managing [zapret2](https://github.com/bol-van/zapret2) — a DPI bypass tool that helps circumvent deep packet inspection used by some ISPs to block or throttle services.
 
@@ -20,6 +20,17 @@ On FreeBSD/pfSense, zapret2 uses `dvtws2` — a divert-socket based engine (not 
 - Shows service status, active IPFW rules, hostlist state, live dvtws2 arguments, and recent log entries
 - Built-in **Health Check** (process, PID file, kernel modules, IPFW rules, hostlists)
 - Built-in **Profile Tester** — tests each profile via HTTP/TLS or DPI checks and recommends the best one
+- Converts every `general*.bat` strategy from [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) into ordered `dvtws2` profiles for FreeBSD; Windows commands are parsed as data and never executed
+- Exposes Game Filter, IPSet Filter, active fake selection, and YouTube WS modes in the web interface
+- Updates presets, lists, Lua scripts and fake payload files from Flowseal with the **Update Flowseal presets, lists and fakes** button
+
+## Flowseal presets
+
+Run `sh install.sh` on pfSense, or `make install HOST=root@<pfsense-ip>` from a Unix workstation. Installation downloads the Flowseal main branch and compiles all `general*.bat` files. Select **Flowseal — general** or any ALT variant in Services → Zapret2 and click **Apply**. The active strategy is saved in pfSense `config.xml`.
+
+**Game Filter** controls the TCP and UDP GameFilter profiles and their ports. **IPSet Filter** uses the downloaded `ipset-all.txt` in `loaded` mode, suppresses IP profiles in `none` mode, and removes their IP restriction in `any` mode. **Replace active fakes** selects the payload copied to `ACTIVE_DISCORD_UDP.bin` or `ACTIVE_GAME_UDP.bin` on start. **YouTube WS** adds the GooglevideoWS profile from Flowseal `service.bat`; `ws-disorder` is the upstream default. For window size retry the IPFW rules also divert inbound TCP 443, which increases CPU use.
+
+The update action fetches Flowseal main, compiles every current BAT file, and replaces the downloaded set only after conversion succeeds. Locally edited `*-user.txt` files are retained. The IP set uses Flowseal's `.service/ipset-service.txt`, the same source as its Windows **Update IPSet List** action. Restarting a running service applies the new files.
 
 ## What It Does NOT Do
 
@@ -42,7 +53,7 @@ FreeBSD 14.x and 13.x, amd64 only.
 
 ```sh
 # Clone the repository on your local machine (not on pfSense)
-git clone https://github.com/pdazcom/pfSense-pkg-zapret2
+git clone https://github.com/dancebunny98/pfSense-pkg-zapret2
 cd pfSense-pkg-zapret2
 
 # Install everything on pfSense in one command

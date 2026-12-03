@@ -15,16 +15,16 @@
 Run this on your **local machine** (not on pfSense). You need `make`, `curl`, and SSH access to the router.
 
 ```sh
-git clone https://github.com/pdazcom/pfSense-pkg-zapret2
+git clone https://github.com/dancebunny98/pfSense-pkg-zapret2
 cd pfSense-pkg-zapret2
 make install HOST=root@<pfsense-ip>
 ```
 
 This will:
 1. Download the zapret2 release tarball (`dvtws2` binary + Lua files) locally
-2. Copy everything to pfSense via scp — no internet access needed on pfSense
-3. Install plugin files and register the GUI menu
-4. Run `configtest.sh` to verify the result
+2. Copy the package and backend archive to pfSense via scp
+3. Download current Flowseal presets, lists, Lua and fake files on pfSense and convert all `general*.bat` strategies
+4. Install plugin files, register the GUI menu, and run `configtest.sh`
 
 Then open **Services → Zapret2** in the pfSense GUI.
 
@@ -41,6 +41,7 @@ Then open **Services → Zapret2** in the pfSense GUI.
 - FreeBSD **amd64** — `dvtws2` pre-built binary is amd64 only
 - SSH root access
 - PHP 8.x (included with pfSense)
+- Internet access to GitHub from pfSense for initial Flowseal download and later updates
 - No special packages needed — installer copies everything via scp
 
 Verify your environment:
@@ -60,7 +61,7 @@ uname -m                  # Must be: amd64
 
 ```sh
 # From your local machine:
-git clone https://github.com/pdazcom/pfSense-pkg-zapret2
+git clone https://github.com/dancebunny98/pfSense-pkg-zapret2
 cd pfSense-pkg-zapret2
 make install HOST=root@192.168.1.1
 ```
@@ -70,6 +71,7 @@ The installer will:
 - Extract and copy `dvtws2` binary to `/usr/local/bin/dvtws2`
 - Copy Lua strategy files to `/usr/local/etc/zapret2/`
 - Install plugin files to standard pfSense paths
+- Download and convert Flowseal BAT strategies, lists, Lua scripts and fake payloads
 - Register **Services → Zapret2** menu in pfSense config
 - Run `configtest.sh` — all lines should show `[OK]`
 
@@ -98,6 +100,8 @@ During development or after pulling updates:
 make update HOST=root@192.168.1.1
 ```
 
+The web interface also has **Update Flowseal presets, lists and fakes**. It refreshes the downloaded content and restarts a running service. Local `*-user.txt` list edits are kept.
+
 ### Installed file locations
 
 | File | Path on pfSense |
@@ -110,6 +114,9 @@ make update HOST=root@192.168.1.1
 | rc.d script | `/usr/local/etc/rc.d/zapret2` |
 | Health check | `/usr/local/share/zapret2/healthcheck.sh` |
 | Config test | `/usr/local/share/zapret2/configtest.sh` |
+| Flowseal strategies and lists | `/usr/local/etc/zapret2/flowseal/` |
+| BAT converter | `/usr/local/share/zapret2/convert.php` |
+| Flowseal updater | `/usr/local/share/zapret2/update-flowseal.sh` |
 | Log file | `/var/log/zapret2.log` |
 
 ---

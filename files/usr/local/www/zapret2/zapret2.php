@@ -51,6 +51,10 @@ $available_profiles = [
     'tls_clone'       => 'TLS Clone — mirrors Client Hello to confuse stateful DPI',
     'custom'          => 'Custom — specify arguments manually',
 ];
+foreach (zapret2_flowseal_profiles() as $name => $_strategy) {
+    $available_profiles['flowseal:' . $name] = 'Flowseal — ' . $name;
+}
+$available_fakes = ['' => gettext('Upstream active fake') ] + zapret2_flowseal_fakes();
 
 // Handle POST actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -85,6 +89,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($youtube_enabled !== 'on') {
             $youtube_quic_enabled = '';
         }
+        $game_filter = $_POST['game_filter'] ?? 'disabled';
+        $ipset_filter = $_POST['ipset_filter'] ?? 'loaded';
+        $youtube_ws = $_POST['youtube_ws'] ?? 'ws-disorder';
+        if (!in_array($game_filter, ['disabled', 'all', 'tcp', 'udp'], true)) $input_errors[] = gettext('Invalid Game Filter mode.');
+        if (!in_array($ipset_filter, ['loaded', 'none', 'any'], true)) $input_errors[] = gettext('Invalid IPSet Filter mode.');
+        if (!in_array($youtube_ws, ['disabled', 'ws-fake', 'ws-disorder', 'ws-disorder2'], true)) $input_errors[] = gettext('Invalid YouTube WS mode.');
+        $game_tcp_ports = trim($_POST['game_tcp_ports'] ?? '1024-65535');
+        $game_udp_ports = trim($_POST['game_udp_ports'] ?? '1024-65535');
+        if (!zapret2_valid_ports($game_tcp_ports) || !zapret2_valid_ports($game_udp_ports)) $input_errors[] = gettext('Invalid Game Filter port range.');
+        $discord_fake = $_POST['discord_fake'] ?? '';
+        $game_fake = $_POST['game_fake'] ?? '';
+        if (!array_key_exists($discord_fake, $available_fakes) || !array_key_exists($game_fake, $available_fakes)) $input_errors[] = gettext('Invalid active fake.');
 
         if (empty($input_errors)) {
             $new_cfg = [
@@ -98,6 +114,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'discord_udp_enabled'  => $discord_udp_enabled,
                 'youtube_enabled'      => $youtube_enabled,
                 'youtube_quic_enabled' => $youtube_quic_enabled,
+                'game_filter' => $game_filter,
+                'game_tcp_ports' => $game_tcp_ports,
+                'game_udp_ports' => $game_udp_ports,
+                'ipset_filter' => $ipset_filter,
+                'youtube_ws' => $youtube_ws,
+                'discord_fake' => $discord_fake,
+                'game_fake' => $game_fake,
             ];
 
             zapret2_save_config($new_cfg);
@@ -105,15 +128,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $save_success = true;
 
             if ($act === 'apply') {
-                zapret2_resync();
+                try {
+                    if (!zapret2_resync()) $input_errors[] = gettext('Zapret2 failed to apply. See the log below.');
+                }
+                catch (Throwable $error) { $input_errors[] = $error->getMessage(); }
+                if ($input_errors) $save_success = false;
             }
         }
     } elseif ($act === 'start') {
-        zapret2_start();
+        try {
+            if (!zapret2_start()) $input_errors[] = gettext('Zapret2 failed to start. See the log below.');
+        } catch (Throwable $error) { $input_errors[] = $error->getMessage(); }
     } elseif ($act === 'stop') {
         zapret2_stop();
     } elseif ($act === 'restart') {
-        zapret2_restart();
+        try {
+            if (!zapret2_restart()) $input_errors[] = gettext('Zapret2 failed to restart. See the log below.');
+        } catch (Throwable $error) { $input_errors[] = $error->getMessage(); }
+    } elseif ($act === 'update_flowseal') {
+        set_time_limit(240);
+        $output = [];
+        $code = 0;
+        exec('/bin/sh /usr/local/share/zapret2/update-flowseal.sh 2>&1', $output, $code);
+        if ($code === 0) {
+            $available_profiles = array_merge($available_profiles, array_combine(
+                array_map(static fn($n) => 'flowseal:' . $n, array_keys(zapret2_flowseal_profiles())),
+                array_map(static fn($n) => 'Flowseal — ' . $n, array_keys(zapret2_flowseal_profiles()))));
+            $available_fakes = ['' => gettext('Upstream active fake')] + zapret2_flowseal_fakes();
+            $updatedCfg = zapret2_get_config();
+            if (strncmp($updatedCfg['profile'] ?? '', 'flowseal:', 9) === 0 &&
+                !isset($available_profiles[$updatedCfg['profile']])) {
+                $updatedCfg['profile'] = 'flowseal:general';
+                zapret2_save_config($updatedCfg);
+            }
+            if (zapret2_is_running()) {
+                try {
+                    if (!zapret2_restart()) $input_errors[] = gettext('Flowseal updated, but Zapret2 failed to restart.');
+                } catch (Throwable $error) { $input_errors[] = $error->getMessage(); }
+            }
+            $save_success = true;
+        } else {
+            $input_errors[] = gettext('Flowseal update failed: ') . implode(' ', $output);
+        }
     } elseif ($act === 'healthcheck_ajax') {
         // Called via AJAX — run health check synchronously and return output as JSON
         header('Content-Type: application/json');
@@ -663,6 +719,31 @@ $section->addInput(new Form_Select(
 
 $form->add($section);
 
+// ---- Flowseal settings ----
+$section = new Form_Section(gettext('Flowseal BAT strategy settings'));
+$section->addInput(new Form_Select('game_filter', gettext('Game Filter'),
+    $pconfig['game_filter'] ?? 'disabled', [
+        'disabled' => 'disabled', 'all' => 'TCP and UDP', 'tcp' => 'TCP', 'udp' => 'UDP'
+    ]))->setHelp(gettext('Applies to GameFilter profiles and the selected TCP/UDP port ranges.'));
+$section->addInput(new Form_Input('game_tcp_ports', gettext('Game TCP ports'), 'text',
+    $pconfig['game_tcp_ports'] ?? '1024-65535'));
+$section->addInput(new Form_Input('game_udp_ports', gettext('Game UDP ports'), 'text',
+    $pconfig['game_udp_ports'] ?? '1024-65535'));
+$section->addInput(new Form_Select('ipset_filter', gettext('IPSet Filter'),
+    $pconfig['ipset_filter'] ?? 'loaded', [
+        'loaded' => 'loaded', 'none' => 'none', 'any' => 'any'
+    ]))->setHelp(gettext('loaded uses ipset-all.txt; none disables IP profiles; any applies IP profiles to every IP.'));
+$section->addInput(new Form_Select('youtube_ws', gettext('YouTube WS'),
+    $pconfig['youtube_ws'] ?? 'ws-disorder', [
+        'disabled' => 'disabled', 'ws-fake' => 'ws-fake',
+        'ws-disorder' => 'ws-disorder', 'ws-disorder2' => 'ws-disorder2'
+    ]))->setHelp(gettext('Adds the GooglevideoWS profile from Flowseal service.bat.'));
+$section->addInput(new Form_Select('discord_fake', gettext('Replace active fakes: Discord UDP'),
+    $pconfig['discord_fake'] ?? '', $available_fakes));
+$section->addInput(new Form_Select('game_fake', gettext('Replace active fakes: Game UDP'),
+    $pconfig['game_fake'] ?? '', $available_fakes));
+$form->add($section);
+
 // ---- Traffic Filtering ----
 $section = new Form_Section(gettext('Traffic Filtering'));
 
@@ -787,6 +868,10 @@ print($form);
     <button type="button" class="btn btn-info" onclick="submitAction('restart')">
         <i class="fa fa-refresh icon-embed-btn"></i>
         <?= gettext('Restart') ?>
+    </button>
+    <button type="button" class="btn btn-info" onclick="submitAction('update_flowseal')">
+        <i class="fa fa-download icon-embed-btn"></i>
+        <?= gettext('Update Flowseal presets, lists and fakes') ?>
     </button>
     <button type="button" id="btn-healthcheck" class="btn btn-warning" onclick="runHealthCheck()">
         <i class="fa fa-stethoscope icon-embed-btn"></i>
