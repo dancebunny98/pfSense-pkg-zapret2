@@ -67,7 +67,7 @@ make install HOST=root@192.168.1.1
 ```
 
 The installer will:
-- Download `zapret2-v0.9.5.2.tar.gz` from GitHub releases (cached in `/tmp/` after first run)
+- Download `zapret2-v1.0.8.tar.gz` from GitHub releases (cached in `/tmp/` after first run)
 - Extract and copy `dvtws2` binary to `/usr/local/bin/dvtws2`
 - Copy Lua strategy files to `/usr/local/etc/zapret2/`
 - Install plugin files to standard pfSense paths
@@ -102,6 +102,8 @@ make update HOST=root@192.168.1.1
 
 The web interface also has **Update Flowseal presets, lists and fakes**. It refreshes the downloaded content and restarts a running service. Local `*-user.txt` list edits are kept.
 
+The **Update Zapret2 backend** button downloads the latest upstream FreeBSD binary and Lua libraries. It checks upstream SHA-256 sums and validates the existing configuration and Flowseal presets before completing the update.
+
 ### Installed file locations
 
 | File | Path on pfSense |
@@ -117,6 +119,7 @@ The web interface also has **Update Flowseal presets, lists and fakes**. It refr
 | Flowseal strategies and lists | `/usr/local/etc/zapret2/flowseal/` |
 | BAT converter | `/usr/local/share/zapret2/convert.php` |
 | Flowseal updater | `/usr/local/share/zapret2/update-flowseal.sh` |
+| Zapret2 backend updater | `/usr/local/share/zapret2/update-backend.php` |
 | Log file | `/var/log/zapret2.log` |
 
 ---

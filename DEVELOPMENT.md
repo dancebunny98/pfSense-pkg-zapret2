@@ -33,6 +33,8 @@ pfSense-pkg-zapret2/
 
 Flowseal integration: `scripts/update-flowseal.sh` downloads the upstream main archive and stages its BAT, list, Lua, and fake files under `/usr/local/etc/zapret2/flowseal`. `scripts/convert.php` parses every `general*.bat` into `profiles.json`. The GUI reads this manifest for the preset dropdown, and `zapret2.inc` translates the selected strategy to `dvtws2` arguments and IPFW rules. The four Flowseal settings are stored in the package config section. Run `php tests/flowseal.php ../zapret-discord-youtube-main` after changing the converter.
 
+`scripts/update-backend.php` refreshes the FreeBSD binary and core Lua files from the latest bol-van/zapret2 release. `php scripts/update-backend.php --check` validates the downloaded release and checksums without replacing installed files.
+
 ```
 GUI (zapret2.php)
     ↓ POST: save / apply / start / stop / restart / healthcheck_ajax

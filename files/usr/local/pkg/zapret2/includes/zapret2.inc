@@ -22,6 +22,7 @@ define('ZAPRET2_DIVERT_PORT',    990);
 define('ZAPRET2_TAG',            'pfSense-pkg-zapret2');
 define('ZAPRET2_DISCORD_HOSTLIST', '/usr/local/etc/zapret2/discord-hostlist.txt');
 define('ZAPRET2_YOUTUBE_HOSTLIST', '/usr/local/etc/zapret2/youtube-hostlist.txt');
+define('ZAPRET2_PRESET_DIR', '/usr/local/etc/zapret2/preset-any');
 if (!defined('ZAPRET2_FLOWSEAL_DIR')) {
     define('ZAPRET2_FLOWSEAL_DIR', '/usr/local/etc/zapret2/flowseal');
 }
@@ -184,6 +185,18 @@ function zapret2_sanitize_iface(string $raw): string
     return preg_replace('/[^a-zA-Z0-9_]/', '', $raw);
 }
 
+function zapret2_wan_devices(): array
+{
+    global $config;
+    $devices = [];
+    foreach (($config['interfaces'] ?? []) as $interface) {
+        if (trim((string)($interface['gateway'] ?? '')) === '') continue;
+        $device = zapret2_sanitize_iface((string)($interface['if'] ?? ''));
+        if ($device !== '') $devices[$device] = $device;
+    }
+    return array_values($devices);
+}
+
 function zapret2_sanitize_domains(string $raw): array
 {
     $lines   = preg_split('/[\r\n]+/', $raw);
@@ -294,6 +307,11 @@ function zapret2_get_profile_args(string $profile, array $cfg = []): array
             // User-supplied raw arguments — used verbatim (validated for printable chars only)
             $raw = zapret2_sanitize_args($cfg['custom_args'] ?? '');
             return $raw !== '' ? [$raw] : [];
+
+        case 'preset_any':
+        case 'preset_auto':
+            $file = ZAPRET2_PRESET_DIR . '/' . ($profile === 'preset_auto' ? 'preset-auto.args' : 'preset.args');
+            return is_readable($file) ? [preg_replace('/\s+/', ' ', trim(file_get_contents($file)))] : [];
 
         default:
             return [];
@@ -456,9 +474,16 @@ function zapret2_build_command(): string
     // Divert socket port
     $parts[] = '--port=' . $divertPort;
 
+    if (in_array($profile, ['preset_any', 'preset_auto'], true)) {
+        $parts[] = '--lua-init=@' . escapeshellarg(ZAPRET2_PRESET_DIR . '/blobs.lua');
+    }
+
     // Lua init files (required)
     $parts[] = '--lua-init=@' . escapeshellarg(ZAPRET2_LUA_DIR . '/zapret-lib.lua');
     $parts[] = '--lua-init=@' . escapeshellarg(ZAPRET2_LUA_DIR . '/zapret-antidpi.lua');
+    if ($profile === 'preset_auto') {
+        $parts[] = '--lua-init=@' . escapeshellarg(ZAPRET2_PRESET_DIR . '/zapret-auto.lua');
+    }
 
     // Append profile Lua desync arguments
     foreach ($args as $arg) {
@@ -466,12 +491,12 @@ function zapret2_build_command(): string
     }
 
     // Discord hostlist filter
-    if (($cfg['discord_enabled'] ?? '') === 'on') {
+    if ($profile !== 'preset_any' && ($cfg['discord_enabled'] ?? '') === 'on') {
         $parts[] = '--hostlist=' . escapeshellarg(ZAPRET2_DISCORD_HOSTLIST);
     }
 
     // YouTube hostlist filter
-    if (($cfg['youtube_enabled'] ?? '') === 'on') {
+    if ($profile !== 'preset_any' && ($cfg['youtube_enabled'] ?? '') === 'on') {
         $parts[] = '--hostlist=' . escapeshellarg(ZAPRET2_YOUTUBE_HOSTLIST);
     }
 
@@ -486,6 +511,33 @@ function zapret2_build_command(): string
 function zapret2_build_command_dry(): string
 {
     return zapret2_build_command();
+}
+
+function zapret2_validate_preset(): bool
+{
+    global $config;
+    $profile = zapret2_get_config()['profile'] ?? 'preset_any';
+    if (!zapret2_wan_devices()) {
+        zapret2_log('ERROR: preset requires an interface with a configured WAN gateway');
+        return false;
+    }
+    $required = ['blobs.lua', 'bin/ACTIVE_DISCORD_UDP.bin', 'bin/ACTIVE_GAME_UDP.bin',
+        'bin/quic_initial_www_google_com.bin', 'bin/stun2.bin',
+        'bin/tls_clienthello_www_google_com.bin', 'bin/tls_clienthello_www_sferum_ru.bin',
+        'lists/list-general.txt', 'lists/list-general-user.txt', 'lists/list-exclude.txt',
+        'lists/list-exclude-user.txt', 'lists/list-google.txt', 'lists/ipset-exclude.txt',
+        'lists/ipset-exclude-user.txt',
+        $profile === 'preset_auto' ? 'preset-auto.args' : 'preset.args'];
+    if ($profile === 'preset_auto') $required[] = 'zapret-auto.lua';
+    foreach ($required as $relative) {
+        if (!is_readable(ZAPRET2_PRESET_DIR . '/' . $relative)) {
+            zapret2_log('ERROR: preset file missing: ' . $relative);
+            return false;
+        }
+    }
+    $ret = mwexec(zapret2_build_command() . ' --dry-run >> ' . escapeshellarg(ZAPRET2_LOG_FILE) . ' 2>&1');
+    if ($ret !== 0) zapret2_log('ERROR: preset dvtws2 --dry-run failed');
+    return $ret === 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -526,6 +578,8 @@ function zapret2_add_ipfw_rule(): void
         if (!$source) throw new RuntimeException('Flowseal strategy is unavailable');
         $tcp = zapret2_flowseal_ports($source, $cfg, 'tcp');
         $udp = zapret2_flowseal_ports($source, $cfg, 'udp');
+        $devices = zapret2_wan_devices();
+        if (!$devices) throw new RuntimeException('No WAN interface with a configured gateway');
         zapret2_remove_ipfw_rule();
         // Both directions are required for the YouTube window size retry profile.
         $number = 12000;
@@ -537,14 +591,16 @@ function zapret2_add_ipfw_rule(): void
             }
             $number++;
         };
-        foreach (explode(',', $tcp) as $port) {
-            $add('tcp from any to any ' . $port . ' out not diverted');
-            if (($cfg['youtube_ws'] ?? 'ws-disorder') !== 'disabled' && $port === '443') {
-                $add('tcp from any 443 to any in not diverted');
+        foreach ($devices as $device) {
+            foreach (explode(',', $tcp) as $port) {
+                $add('tcp from any to any ' . $port . ' out via ' . $device . ' not diverted not sockarg');
+                if (($cfg['youtube_ws'] ?? 'ws-disorder') !== 'disabled' && $port === '443') {
+                    $add('tcp from any 443 to any in recv ' . $device . ' not diverted not sockarg');
+                }
             }
-        }
-        foreach (explode(',', $udp) as $port) {
-            $add('udp from any to any ' . $port . ' out not diverted');
+            foreach (explode(',', $udp) as $port) {
+                $add('udp from any to any ' . $port . ' out via ' . $device . ' not diverted not sockarg');
+            }
         }
         return;
     }
@@ -554,9 +610,33 @@ function zapret2_add_ipfw_rule(): void
     $youtubeOn     = ($cfg['youtube_enabled'] ?? '') === 'on';
     $youtubeQuicOn = ($cfg['youtube_quic_enabled'] ?? '') === 'on';
 
-    mwexec('ipfw delete 100 2>/dev/null; true');
-    mwexec('ipfw delete 101 2>/dev/null; true');
-    mwexec('ipfw delete 102 2>/dev/null; true');
+    foreach (range(100, 106) as $rule) mwexec('ipfw delete ' . $rule . ' 2>/dev/null; true');
+
+    if (in_array($profileName, ['preset_any', 'preset_auto'], true)) {
+        foreach (zapret2_wan_devices() as $device) {
+            mwexec('ipfw add 100 divert ' . $divertPort .
+                ' tcp from any to any 80,443,1024-65535 out via ' . $device .
+                ' not diverted not sockarg');
+            mwexec('ipfw add 101 divert ' . $divertPort .
+                ' udp from any to any 443,1024-65535 out via ' . $device .
+                ' not diverted not sockarg');
+            if ($profileName === 'preset_auto') {
+                mwexec('ipfw add 103 divert ' . $divertPort .
+                    ' tcp from any to any tcpflags syn,ack in recv ' . $device .
+                    ' not diverted not sockarg');
+                mwexec('ipfw add 104 divert ' . $divertPort .
+                    ' tcp from any to any tcpflags fin in recv ' . $device .
+                    ' not diverted not sockarg');
+                mwexec('ipfw add 105 divert ' . $divertPort .
+                    ' tcp from any to any tcpflags rst in recv ' . $device .
+                    ' not diverted not sockarg');
+                mwexec('ipfw add 106 divert ' . $divertPort .
+                    ' udp from any 1024-19293,19345-49999,50101-65535 to any in recv ' . $device .
+                    ' not diverted not sockarg');
+            }
+        }
+        return;
+    }
 
     // When any hostlist mode is on, use 'any' — dvtws2 filters by domain itself.
     // When both are off, optionally restrict to alias table(1).
@@ -595,7 +675,7 @@ function zapret2_remove_ipfw_rule(): void
             if (ctype_digit($rule) && (int)$rule >= 12000 && (int)$rule < 13000) mwexec('ipfw delete ' . (int)$rule . ' 2>/dev/null; true');
         }
     } else {
-        foreach ([100, 101, 102] as $rule) mwexec('ipfw delete ' . $rule . ' 2>/dev/null; true');
+        foreach (range(100, 106) as $rule) mwexec('ipfw delete ' . $rule . ' 2>/dev/null; true');
     }
     @unlink('/var/run/zapret2.ipfw-rules');
     mwexec('ipfw table 1 flush 2>/dev/null; true');
@@ -640,6 +720,9 @@ function zapret2_start(): bool
     }
 
     $cfg = zapret2_get_config();
+    if (in_array($cfg['profile'] ?? '', ['preset_any', 'preset_auto'], true) && !zapret2_validate_preset()) {
+        return false;
+    }
     if (strncmp($cfg['profile'] ?? '', 'flowseal:', 9) === 0) {
         zapret2_apply_fakes($cfg);
         // Validate the selected source and ports before touching IPFW.
@@ -687,6 +770,10 @@ function zapret2_start(): bool
         zapret2_reset_ipfw_sysctls();
         return false;
     }
+    if (($cfg['profile'] ?? '') === 'preset_any' && is_file('/usr/local/share/zapret2/check-preset-updates.sh')) {
+        mwexec('/bin/sh /usr/local/share/zapret2/check-preset-updates.sh >> ' .
+            escapeshellarg(ZAPRET2_LOG_FILE) . ' 2>&1');
+    }
     return true;
 }
 
@@ -719,6 +806,10 @@ function zapret2_stop(): bool
 
 function zapret2_restart(): bool
 {
+    $cfg = zapret2_get_config();
+    if (in_array($cfg['profile'] ?? '', ['preset_any', 'preset_auto'], true) && !zapret2_validate_preset()) {
+        return false;
+    }
     zapret2_stop();
     sleep(1);
     return zapret2_start();

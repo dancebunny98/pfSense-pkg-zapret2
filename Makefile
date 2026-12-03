@@ -5,7 +5,7 @@ PLUGIN_DIR != pwd
 HOST ?=
 SSH_OPTS ?=
 
-ZAPRET2_VERSION ?= v0.9.5.2
+ZAPRET2_VERSION ?= v1.0.8
 ZAPRET2_TARBALL = /tmp/zapret2-$(ZAPRET2_VERSION).tar.gz
 ZAPRET2_URL = https://github.com/bol-van/zapret2/releases/download/$(ZAPRET2_VERSION)/zapret2-$(ZAPRET2_VERSION).tar.gz
 
@@ -57,6 +57,7 @@ update:
 	cp scripts/configtest.sh                             "$$STAGE/usr/local/share/zapret2/configtest.sh"; \
 	cp scripts/convert.php                                "$$STAGE/usr/local/share/zapret2/convert.php"; \
 	cp scripts/update-flowseal.sh                         "$$STAGE/usr/local/share/zapret2/update-flowseal.sh"; \
+	cp scripts/update-backend.php                          "$$STAGE/usr/local/share/zapret2/update-backend.php"; \
 	tar -cf - -C "$$STAGE" usr 2>/dev/null \
 	| ssh $(SSH_OPTS) $(HOST) 'tar -xf - -C / && \
 		chmod 555  /usr/local/etc/rc.d/zapret2 && \
@@ -77,6 +78,7 @@ check:
 	php -l files/usr/local/www/zapret2/zapret2.php
 	php -l files/usr/local/pkg/zapret2/includes/zapret2.inc
 	php -l scripts/convert.php
+	php -l scripts/update-backend.php
 	@echo "=== Shell lint ==="
 	sh -n files/usr/local/etc/rc.d/zapret2
 	sh -n scripts/healthcheck.sh

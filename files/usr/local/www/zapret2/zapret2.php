@@ -19,6 +19,7 @@ $pconfig = zapret2_get_config();
 
 $input_errors = [];
 $save_success = false;
+$action_message = '';
 
 // Build list of Host/Network/URL pfSense aliases for the dropdown
 $available_aliases = ['' => gettext('— None (all TCP 80/443 traffic) —')];
@@ -49,6 +50,8 @@ $available_profiles = [
     'syndata'         => 'SYN Data — alternative when fragmentation is blocked',
     'wssize_disorder' => 'WSize + Disorder — window size combo with multidisorder',
     'tls_clone'       => 'TLS Clone — mirrors Client Hello to confuse stateful DPI',
+    'preset_any'      => 'Installed Windows preset (any IP, game TCP + UDP)',
+    'preset_auto'     => 'Installed Windows preset + automatic strategy selection',
     'custom'          => 'Custom — specify arguments manually',
 ];
 foreach (zapret2_flowseal_profiles() as $name => $_strategy) {
@@ -167,8 +170,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } catch (Throwable $error) { $input_errors[] = $error->getMessage(); }
             }
             $save_success = true;
+            $action_message = gettext('Flowseal presets, lists and fakes updated.');
         } else {
             $input_errors[] = gettext('Flowseal update failed: ') . implode(' ', $output);
+        }
+    } elseif ($act === 'update_backend') {
+        set_time_limit(360);
+        $output = [];
+        $code = 0;
+        exec('/usr/local/bin/php /usr/local/share/zapret2/update-backend.php 2>&1', $output, $code);
+        if ($code === 0) {
+            $save_success = true;
+            $action_message = implode(' ', $output);
+        } else {
+            $input_errors[] = gettext('Zapret2 update failed: ') . implode(' ', $output);
         }
     } elseif ($act === 'healthcheck_ajax') {
         // Called via AJAX — run health check synchronously and return output as JSON
@@ -690,7 +705,7 @@ if (!empty($input_errors)) {
 }
 
 if ($save_success) {
-    print_info_box(gettext('Configuration saved successfully.'), 'success');
+    print_info_box($action_message !== '' ? htmlspecialchars($action_message) : gettext('Configuration saved successfully.'), 'success');
 }
 
 $form = new Form(false);
@@ -872,6 +887,10 @@ print($form);
     <button type="button" class="btn btn-info" onclick="submitAction('update_flowseal')">
         <i class="fa fa-download icon-embed-btn"></i>
         <?= gettext('Update Flowseal presets, lists and fakes') ?>
+    </button>
+    <button type="button" class="btn btn-info" onclick="submitAction('update_backend')">
+        <i class="fa fa-download icon-embed-btn"></i>
+        <?= gettext('Update Zapret2 backend') ?>
     </button>
     <button type="button" id="btn-healthcheck" class="btn btn-warning" onclick="runHealthCheck()">
         <i class="fa fa-stethoscope icon-embed-btn"></i>

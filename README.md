@@ -23,6 +23,7 @@ On FreeBSD/pfSense, zapret2 uses `dvtws2` — a divert-socket based engine (not 
 - Converts every `general*.bat` strategy from [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) into ordered `dvtws2` profiles for FreeBSD; Windows commands are parsed as data and never executed
 - Exposes Game Filter, IPSet Filter, active fake selection, and YouTube WS modes in the web interface
 - Updates presets, lists, Lua scripts and fake payload files from Flowseal with the **Update Flowseal presets, lists and fakes** button
+- Updates the FreeBSD `dvtws2` backend from the latest bol-van/zapret2 release with the **Update Zapret2 backend** button; verifies published file checksums and tests saved and Flowseal profiles before keeping the new binary
 
 ## Flowseal presets
 
@@ -31,6 +32,8 @@ Run `sh install.sh` on pfSense, or `make install HOST=root@<pfsense-ip>` from a 
 **Game Filter** controls the TCP and UDP GameFilter profiles and their ports. **IPSet Filter** uses the downloaded `ipset-all.txt` in `loaded` mode, suppresses IP profiles in `none` mode, and removes their IP restriction in `any` mode. **Replace active fakes** selects the payload copied to `ACTIVE_DISCORD_UDP.bin` or `ACTIVE_GAME_UDP.bin` on start. **YouTube WS** adds the GooglevideoWS profile from Flowseal `service.bat`; `ws-disorder` is the upstream default. For window size retry the IPFW rules also divert inbound TCP 443, which increases CPU use.
 
 The update action fetches Flowseal main, compiles every current BAT file, and replaces the downloaded set only after conversion succeeds. Locally edited `*-user.txt` files are retained. The IP set uses Flowseal's `.service/ipset-service.txt`, the same source as its Windows **Update IPSet List** action. Restarting a running service applies the new files.
+
+Use **Update Zapret2 backend** to fetch the latest FreeBSD engine and matching Lua libraries. The updater backs up installed files, checks the release checksums, validates the saved configuration and every Flowseal strategy with `dvtws2 --dry-run`, and restores the previous backend if validation fails.
 
 ## What It Does NOT Do
 

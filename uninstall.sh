@@ -76,6 +76,7 @@ rm -f /usr/local/share/zapret2/healthcheck.sh
 rm -f /usr/local/share/zapret2/configtest.sh
 rm -f /usr/local/share/zapret2/convert.php
 rm -f /usr/local/share/zapret2/update-flowseal.sh
+rm -f /usr/local/share/zapret2/update-backend.php
 rmdir /usr/local/share/zapret2 2>/dev/null && true
 
 rm -f /var/log/zapret2.log

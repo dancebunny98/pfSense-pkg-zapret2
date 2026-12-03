@@ -13,7 +13,7 @@
   </copyright>
 
   <name>zapret2</name>
-  <version>1.1.0</version>
+  <version>1.2.0</version>
   <title>Zapret2 DPI Bypass</title>
   <category>Services</category>
   <license>BSD 2-Clause</license>
@@ -92,7 +92,8 @@
     // Basic validation: profile must be a known value
     $cfg = zapret2_get_config();
     $valid_profiles = ['safe', 'default', 'multidisorder', 'fake_disorder', 'wssize',
-        'fake_aggressive', 'syndata', 'wssize_disorder', 'tls_clone', 'custom'];
+        'fake_aggressive', 'syndata', 'wssize_disorder', 'tls_clone',
+        'preset_any', 'preset_auto', 'custom'];
     foreach (array_keys(zapret2_flowseal_profiles()) as $name) {
         $valid_profiles[] = 'flowseal:' . $name;
     }

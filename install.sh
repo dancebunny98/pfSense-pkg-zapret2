@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-ZAPRET2_VERSION="v0.9.5.2"
+ZAPRET2_VERSION="v1.0.8"
 ZAPRET2_URL="https://github.com/bol-van/zapret2/releases/download/${ZAPRET2_VERSION}/zapret2-${ZAPRET2_VERSION}.tar.gz"
 
 PLUGIN_DIR="$(cd "$(dirname "$0")"; pwd)"
@@ -143,6 +143,8 @@ install -m 0644 "$PLUGIN_DIR/scripts/convert.php" \
     /usr/local/share/zapret2/convert.php
 install -m 0555 "$PLUGIN_DIR/scripts/update-flowseal.sh" \
     /usr/local/share/zapret2/update-flowseal.sh
+install -m 0644 "$PLUGIN_DIR/scripts/update-backend.php" \
+    /usr/local/share/zapret2/update-backend.php
 
 if [ ! -s /usr/local/etc/zapret2/flowseal/profiles.json ] || [ "$FORCE" -eq 1 ]; then
     section "Downloading Flowseal presets and lists"
