@@ -119,7 +119,11 @@ try {
         $checks[] = zapret2_build_command();
     }
     $config['installedpackages']['zapret2']['config'][0] = $saved;
-    foreach ($checks as $command) backend_run(['/bin/sh', '-c', $command . ' --dry-run']);
+    foreach ($checks as $command) {
+        backend_run(['/bin/sh', '-c', $command . ' --dry-run']);
+        $initCommand = str_replace([' --daemon', ' --pidfile=' . escapeshellarg(ZAPRET2_PID_FILE)], '', $command);
+        backend_run(['/bin/sh', '-c', $initCommand . ' --intercept=0']);
+    }
     if ($wasRunning && !zapret2_start()) throw new RuntimeException('Updated engine failed to restart');
     $replaced = false;
     echo "Updated zapret2 to $tag; validated " . count($checks) . " configurations.\n";

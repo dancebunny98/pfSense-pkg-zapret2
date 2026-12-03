@@ -1,7 +1,7 @@
 <?php
 // Validate converted Flowseal commands against the installed FreeBSD dvtws2.
-// Usage: php pfsense_dry_run.php FLOWSEAL_TREE ZAPRET2_INCLUDE
-if (PHP_SAPI !== 'cli' || $argc !== 3) exit(2);
+// Usage: php pfsense_dry_run.php FLOWSEAL_TREE ZAPRET2_INCLUDE [--init]
+if (PHP_SAPI !== 'cli' || $argc < 3) exit(2);
 define('ZAPRET2_FLOWSEAL_DIR', realpath($argv[1]));
 require $argv[2];
 global $config;
@@ -20,11 +20,21 @@ foreach (array_keys($profiles) as $name) {
     ];
     $output = [];
     $code = 0;
-    exec(zapret2_build_command() . ' --dry-run 2>&1', $output, $code);
-    if ($code !== 0) $failures[$name] = implode("\n", array_slice($output, -8));
+    $command = zapret2_build_command();
+    exec($command . ' --dry-run 2>&1', $output, $code);
+    if ($code !== 0) {
+        $failures[$name] = implode("\n", array_slice($output, -8));
+        continue;
+    }
+    if (in_array('--init', $argv, true)) {
+        $command = str_replace([' --daemon', ' --pidfile=' . escapeshellarg(ZAPRET2_PID_FILE)], '', $command);
+        $output = [];
+        exec($command . ' --intercept=0 2>&1', $output, $code);
+        if ($code !== 0) $failures[$name] = implode("\n", array_slice($output, -8));
+    }
 }
 if ($failures) {
     foreach ($failures as $name => $error) fwrite(STDERR, "$name: $error\n");
     exit(1);
 }
-echo 'dvtws2 dry-run passed for ' . count($profiles) . " Flowseal strategies\n";
+echo 'dvtws2 validation passed for ' . count($profiles) . " Flowseal strategies\n";
