@@ -581,6 +581,11 @@ function zapret2_add_ipfw_rule(): void
         $devices = zapret2_wan_devices();
         if (!$devices) throw new RuntimeException('No WAN interface with a configured gateway');
         zapret2_remove_ipfw_rule();
+        $aliasName = trim($cfg['alias_name'] ?? '');
+        if ($aliasName !== '' && !zapret2_resolve_alias_to_table()) {
+            throw new RuntimeException('Selected alias has no usable IP addresses: ' . $aliasName);
+        }
+        $destination = $aliasName === '' ? 'any' : escapeshellarg('table(1)');
         // Both directions are required for the YouTube window size retry profile.
         $number = 12000;
         $add = static function (string $rule) use (&$number, $divertPort): void {
@@ -593,13 +598,13 @@ function zapret2_add_ipfw_rule(): void
         };
         foreach ($devices as $device) {
             foreach (explode(',', $tcp) as $port) {
-                $add('tcp from any to any ' . $port . ' out via ' . $device . ' not diverted not sockarg');
+                $add('tcp from any to ' . $destination . ' ' . $port . ' out via ' . $device . ' not diverted not sockarg');
                 if (($cfg['youtube_ws'] ?? 'ws-disorder') !== 'disabled' && $port === '443') {
-                    $add('tcp from any 443 to any in recv ' . $device . ' not diverted not sockarg');
+                    $add('tcp from ' . $destination . ' 443 to any in recv ' . $device . ' not diverted not sockarg');
                 }
             }
             foreach (explode(',', $udp) as $port) {
-                $add('udp from any to any ' . $port . ' out via ' . $device . ' not diverted not sockarg');
+                $add('udp from any to ' . $destination . ' ' . $port . ' out via ' . $device . ' not diverted not sockarg');
             }
         }
         return;

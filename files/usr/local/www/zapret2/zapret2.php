@@ -22,7 +22,7 @@ $save_success = false;
 $action_message = '';
 
 // Build list of Host/Network/URL pfSense aliases for the dropdown
-$available_aliases = ['' => gettext('— None (all TCP 80/443 traffic) —')];
+$available_aliases = ['' => gettext('— None (use the selected profile’s port filters) —')];
 global $config;
 if (is_array($config['aliases']['alias'] ?? null)) {
     foreach ($config['aliases']['alias'] as $a) {
@@ -768,11 +768,12 @@ $section->addInput(new Form_Select(
     $pconfig['alias_name'] ?? '',
     $available_aliases
 ))->setHelp(gettext(
-    'Select a Firewall Alias containing IPs/subnets. When set, ONLY traffic to those ' .
-    'destinations will be processed by dvtws2 — everything else bypasses it entirely. ' .
-    'Leave blank to process all TCP 80/443 traffic (default behavior). ' .
-    'Ignored when Discord Bypass is enabled (dvtws2 filters by domain itself). ' .
-    'Hostname entries in the alias are skipped (ipfw tables require IPs/CIDRs).'
+    'Select a Firewall Alias containing IPs/subnets. With a Flowseal preset, only traffic ' .
+    'to these destinations enters dvtws2, including Game Filter TCP/UDP and YouTube WS. ' .
+    'Without an alias, Flowseal intercepts the ports selected by its BAT preset; Game Filter ' .
+    'on all ports together with IPSet Filter "any" can affect ordinary websites. ' .
+    'For built-in profiles, the alias applies to TCP 80/443 and is overridden by the legacy ' .
+    'Discord/YouTube hostlist switches. Hostname alias entries are skipped.'
 ));
 
 $section->addInput(new Form_Checkbox(
@@ -861,6 +862,12 @@ $form->add($section);
 
 
 print($form);
+if (strncmp($pconfig['profile'] ?? '', 'flowseal:', 9) === 0 &&
+    ($pconfig['game_filter'] ?? 'disabled') !== 'disabled' &&
+    ($pconfig['ipset_filter'] ?? 'loaded') === 'any' &&
+    ($pconfig['alias_name'] ?? '') === '') {
+    print_info_box(gettext('Game Filter and IPSet Filter "any" currently affect all selected WAN ports. This can disrupt ordinary websites. Select an IP alias or switch IPSet Filter to "loaded".'), 'warning');
+}
 ?>
 
 <nav class="action-buttons">

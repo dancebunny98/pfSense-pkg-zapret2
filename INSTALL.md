@@ -102,6 +102,8 @@ make update HOST=root@192.168.1.1
 
 The web interface also has **Update Flowseal presets, lists and fakes**. It refreshes the downloaded content and restarts a running service. Local `*-user.txt` list edits are kept.
 
+For Flowseal presets, **Restrict to Alias** limits IPFW interception to the selected IPs/subnets. With no alias, the selected BAT port filters determine interception. To avoid affecting unrelated websites, begin with Game Filter `disabled` and IPSet Filter `loaded`.
+
 The **Update Zapret2 backend** button downloads the latest upstream FreeBSD binary and Lua libraries. It checks upstream SHA-256 sums and validates the existing configuration and Flowseal presets before completing the update.
 
 ### Installed file locations

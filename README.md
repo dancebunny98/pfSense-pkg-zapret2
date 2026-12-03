@@ -31,6 +31,8 @@ Run `sh install.sh` on pfSense, or `make install HOST=root@<pfsense-ip>` from a 
 
 **Game Filter** controls the TCP and UDP GameFilter profiles and their ports. **IPSet Filter** uses the downloaded `ipset-all.txt` in `loaded` mode, suppresses IP profiles in `none` mode, and removes their IP restriction in `any` mode. **Replace active fakes** selects the payload copied to `ACTIVE_DISCORD_UDP.bin` or `ACTIVE_GAME_UDP.bin` on start. **YouTube WS** adds the GooglevideoWS profile from Flowseal `service.bat`; `ws-disorder` is the upstream default. For window size retry the IPFW rules also divert inbound TCP 443, which increases CPU use.
 
+**Restrict to Alias** also limits Flowseal interception to the alias IPs on WAN interfaces. An empty alias follows the BAT port filters. Combining Game Filter across all ports with IPSet Filter `any` can affect ordinary websites; start with Game Filter `disabled` and IPSet Filter `loaded`, then enable broader options only for specific targets.
+
 The update action fetches Flowseal main, compiles every current BAT file, and replaces the downloaded set only after conversion succeeds. Locally edited `*-user.txt` files are retained. The IP set uses Flowseal's `.service/ipset-service.txt`, the same source as its Windows **Update IPSet List** action. Restarting a running service applies the new files.
 
 Use **Update Zapret2 backend** to fetch the latest FreeBSD engine and matching Lua libraries. The updater backs up installed files, checks the release checksums, validates the saved configuration and every Flowseal strategy with `dvtws2 --dry-run`, and restores the previous backend if validation fails.
